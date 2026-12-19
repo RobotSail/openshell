@@ -812,14 +812,31 @@ mod tests {
     #[test]
     fn prometheus_upkeep_preserves_cumulative_histograms_across_scrapes() {
         let metrics = MetricsCapture::install();
-        let count_series = format!("{RELAY_CLAIM_DURATION_SECONDS}_count");
-        let sum_series = format!("{RELAY_CLAIM_DURATION_SECONDS}_sum");
-        for (seconds, count, sum) in [(2, 1, 2), (3, 2, 5)] {
+        let assert_scrape = |le_2_5, le_5, count, sum| {
+            let rendered = metrics.render();
+            for (series, value) in [
+                (r#"bucket{le="2.5"}"#, le_2_5),
+                (r#"bucket{le="5"}"#, le_5),
+                (r#"bucket{le="+Inf"}"#, count),
+                ("count", count),
+                ("sum", sum),
+            ] {
+                let expected = format!("{RELAY_CLAIM_DURATION_SECONDS}_{series} {value}");
+                assert!(
+                    rendered.lines().any(|line| line == expected),
+                    "missing {expected}"
+                );
+            }
+        };
+
+        for seconds in [2, 3, 16] {
             record_relay_claimed(Duration::from_secs(seconds));
             metrics.handle.run_upkeep();
-            assert_eq!(metrics.value(&count_series), Some(count));
-            assert_eq!(metrics.value(&sum_series), Some(sum));
         }
+        assert_scrape(1, 2, 3, 21);
+
+        record_relay_claimed(Duration::from_secs(1));
+        assert_scrape(2, 3, 4, 22);
     }
 
     #[test]
